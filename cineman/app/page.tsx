@@ -429,70 +429,69 @@ export default function CinemanApp() {
         </div>
       )}
 
-      {/* Header sombre façon Paris Ciné Info */}
-      <header className="sticky top-0 z-40 bg-[#14181E] text-white pt-[calc(env(safe-area-inset-top)+10px)] pb-3 px-4">
-        <div className="mx-auto max-w-[430px] flex items-center justify-between">
-          <button
-            onClick={() => {
-              setTab('planning');
-              setShowSearchBar((v) => !v);
-            }}
-            className="p-1 text-slate-200 hover:text-white"
-            aria-label="Rechercher"
-          >
-            <Search className="h-5 w-5" />
-          </button>
-
-          <h1 className="text-lg font-light tracking-[0.22em] text-slate-100 uppercase">
-            Cineman
-          </h1>
-
-          <div className="flex items-center gap-2">
+      {/* Header sombre + barre de filtres collés ensemble (aucun espace) */}
+      <div className="sticky top-0 z-40">
+        <header className="bg-[#14181E] text-white pt-[calc(env(safe-area-inset-top)+10px)] pb-3 px-4">
+          <div className="mx-auto max-w-[430px] flex items-center justify-between">
             <button
-              onClick={() => setShowQrModal(true)}
-              className="h-7 w-7 rounded bg-slate-800 border border-slate-700 text-sky-300 flex items-center justify-center hover:text-white"
-              aria-label="Pass UGC Illimité"
+              onClick={() => {
+                setTab('planning');
+                setShowSearchBar((v) => !v);
+              }}
+              className="p-1 text-slate-200 hover:text-white"
+              aria-label="Rechercher"
             >
-              <QrCode className="h-4 w-4" />
+              <Search className="h-5 w-5" />
             </button>
-            <button
-              onClick={() => setTab('schedule')}
-              className="h-7 w-7 rounded bg-sky-200/90 text-slate-900 flex items-center justify-center font-bold text-xs"
-              aria-label="Ajouter une séance"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
 
-        {/* Barre de recherche dépliable */}
-        {showSearchBar && tab === 'planning' && (
-          <div className="mx-auto max-w-[430px] mt-3 relative">
-            <input
-              type="text"
-              placeholder="Rechercher un film, réalisateur, cinéma..."
-              value={planningSearch}
-              onChange={(e) => setPlanningSearch(e.target.value)}
-              className="w-full rounded-lg bg-slate-800/90 border border-slate-700 px-3 py-2 text-base sm:text-xs text-white placeholder-slate-400 focus:outline-none focus:border-sky-400"
-            />
-            {planningSearch && (
+            <h1 className="text-lg font-light tracking-[0.22em] text-slate-100 uppercase">
+              Cinemann
+            </h1>
+
+            <div className="flex items-center gap-2">
               <button
-                onClick={() => setPlanningSearch('')}
-                className="absolute right-2.5 top-2.5 text-slate-400 hover:text-white"
+                onClick={() => setShowQrModal(true)}
+                className="h-7 w-7 rounded bg-slate-800 border border-slate-700 text-sky-300 flex items-center justify-center hover:text-white"
+                aria-label="Pass UGC Illimité"
               >
-                <X className="h-4 w-4" />
+                <QrCode className="h-4 w-4" />
               </button>
-            )}
+              <button
+                onClick={() => setTab('schedule')}
+                className="h-7 w-7 rounded bg-sky-200/90 text-slate-900 flex items-center justify-center font-bold text-xs"
+                aria-label="Ajouter une séance"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
           </div>
-        )}
-      </header>
 
-      <main className="mx-auto max-w-[430px]">
-        {/* ================= TAB 1 : PLANNING ================= */}
+          {/* Barre de recherche dépliable */}
+          {showSearchBar && tab === 'planning' && (
+            <div className="mx-auto max-w-[430px] mt-3 relative">
+              <input
+                type="text"
+                placeholder="Rechercher un film, réalisateur, cinéma..."
+                value={planningSearch}
+                onChange={(e) => setPlanningSearch(e.target.value)}
+                className="w-full rounded-lg bg-slate-800/90 border border-slate-700 px-3 py-2 text-base sm:text-xs text-white placeholder-slate-400 focus:outline-none focus:border-sky-400"
+              />
+              {planningSearch && (
+                <button
+                  onClick={() => setPlanningSearch('')}
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          )}
+        </header>
+
+        {/* Barre de filtres directement collée sous le header */}
         {tab === 'planning' && (
-          <div>
-            {/* Barre de filtres et tri sur fond blanc */}
-            <div className="sticky top-[calc(env(safe-area-inset-top)+52px)] z-30 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2 text-sm">
+          <div className="bg-white border-b border-slate-200 px-4 py-2.5">
+            <div className="mx-auto max-w-[430px] flex items-center justify-between gap-2 text-sm">
               <div className="flex items-center gap-1 min-w-0">
                 <select
                   value={statusFilter}
@@ -536,7 +535,14 @@ export default function CinemanApp() {
                 </div>
               </div>
             </div>
+          </div>
+        )}
+      </div>
 
+      <main className="mx-auto max-w-[430px]">
+        {/* ================= TAB 1 : PLANNING ================= */}
+        {tab === 'planning' && (
+          <div>
             {loading ? (
               <div className="flex justify-center py-16">
                 <Loader2 className="h-6 w-6 animate-spin text-sky-600" />
