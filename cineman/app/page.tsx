@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   Building2,
   QrCode,
+  AlertTriangle,
 } from 'lucide-react';
 
 type Cinema = {
@@ -86,11 +87,17 @@ function formatTimeFr(timeStr: string) {
   return `${hh}h${mm}`;
 }
 
+// Convertit HH:MM(:SS) en minutes depuis minuit
+function timeToMinutes(timeStr: string) {
+  if (!timeStr) return 0;
+  const [hh, mm] = timeStr.split(':').map(Number);
+  return hh * 60 + mm;
+}
+
 // Calcule l'heure de fin estimée (début + durée + 15 min de bandes-annonces)
 function computeEndTime(startTime: string, runtime?: number | null) {
   if (!startTime || !runtime) return null;
-  const [hh, mm] = startTime.split(':').map(Number);
-  const totalMinutes = hh * 60 + mm + runtime + 15;
+  const totalMinutes = timeToMinutes(startTime) + runtime + 15;
   const endH = Math.floor(totalMinutes / 60) % 24;
   const endM = totalMinutes % 60;
   return `${String(endH).padStart(2, '0')}h${String(endM).padStart(2, '0')}`;
@@ -151,21 +158,27 @@ export default function CinemanApp() {
         .order('start_time', { ascending: true }),
     ]);
 
-    if (cinemasRes.data) {
-      setCinemas(cinemasRes.data as Cinema[]);
-      if (!selectedCinemaId && cinemasRes.data.length > 0) {
-        setSelectedCinemaId(cinemasRes.data[0].id);
-      }
+    const loadedCinemas = (cinemasRes.data as Cinema[]) || [];
+    const loadedMovies = (moviesRes.data as Movie[]) || [];
+    const loadedScreenings = (screeningsRes.data as Screening[]) || [];
+
+    setCinemas(loadedCinemas);
+    setMovies(loadedMovies);
+    setScreenings(loadedScreenings);
+
+    if (!selectedCinemaId && loadedCinemas.length > 0) {
+      setSelectedCinemaId(loadedCinemas[0].id);
     }
-    if (moviesRes.data) {
-      setMovies(moviesRes.data as Movie[]);
-      if (!selectedMovieId && moviesRes.data.length > 0) {
-        setSelectedMovieId(moviesRes.data[0].id);
-      }
+
+    // Sélectionne par défaut le premier film sans séance
+    const scheduledIds = new Set(loadedScreenings.map((s) => s.movie_id));
+    const available = loadedMovies.filter((m) => !scheduledIds.has(m.id));
+    if (available.length > 0 && !available.some((m) => m.id === selectedMovieId)) {
+      setSelectedMovieId(available[0].id);
+    } else if (available.length === 0) {
+      setSelectedMovieId('');
     }
-    if (screeningsRes.data) {
-      setScreenings(screeningsRes.data as Screening[]);
-    }
+
     setLoading(false);
   };
 
@@ -174,6 +187,30 @@ export default function CinemanApp() {
     fetchAll();
   }, []);
 
+  // --- FILMS DISPONIBLES (SANS SÉANCE) ---
+  const scheduledMovieIds = new Set(screenings.map((s) => s.movie_id));
+  const availableMovies = movies.filter((m) => !scheduledMovieIds.has(m.id));
+
+  // --- DÉTECTION DE CONFLIT DE SÉANCES ---
+  const selectedMovie = movies.find((m) => m.id === selectedMovieId);
+  const conflictingScreening = (() => {
+    if (!screeningDate || !startTime || !selectedMovieId) return null;
+    const newStart = timeToMinutes(startTime);
+    const newDuration = (selectedMovie?.runtime || 120) + 15;
+    const newEnd = newStart + newDuration;
+
+    return (
+      screenings.find((s) => {
+        if (s.screening_date !== screeningDate) return false;
+        const sStart = timeToMinutes(s.start_time);
+        const sDuration = (s.movies?.runtime || 120) + 15;
+        const sEnd = sStart + sDuration;
+        // Chevauchement si [newStart, newEnd) croise [sStart, sEnd)
+        return newStart < sEnd && newEnd > sStart;
+      }) || null
+    );
+  })();
+
   // --- ACTIONS SÉANCES ---
   const handleAddScreening = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -181,6 +218,21 @@ export default function CinemanApp() {
       showToast('Remplis tous les champs de la séance');
       return;
     }
+
+    if (conflictingScreening) {
+      const conflictTitle = conflictingScreening.movies?.title || 'un autre film';
+      const conflictStart = formatTimeFr(conflictingScreening.start_time);
+      const conflictEnd =
+        computeEndTime(
+          conflictingScreening.start_time,
+          conflictingScreening.movies?.runtime
+        ) || 'inconnu';
+      const confirmAdd = window.confirm(
+        `Conflit détecté avec « ${conflictTitle} » (${conflictStart} - ~${conflictEnd}). Voulez-vous quand même enregistrer cette séance ?`
+      );
+      if (!confirmAdd) return;
+    }
+
     setSavingScreening(true);
     const { error } = await supabase.from('screenings').insert([
       {
@@ -210,7 +262,9 @@ export default function CinemanApp() {
     if (error) {
       showToast(`Erreur : ${error.message}`);
     } else {
-      showToast(newStatus === 'watched' ? 'Séance marquée comme vue' : 'Remise en « À voir »');
+      showToast(
+        newStatus === 'watched' ? 'Séance marquée comme vue' : 'Remise en « À voir »'
+      );
       setActiveMenuId(null);
       await fetchAll();
     }
@@ -254,7 +308,6 @@ export default function CinemanApp() {
   const handleImportMovie = async (item: TmdbSearchResult) => {
     setImportingTmdbId(item.id);
     try {
-      // Récupère la durée (runtime) et le réalisateur (credits)
       const detailRes = await fetch(
         `https://api.themoviedb.org/3/movie/${item.id}?api_key=${TMDB_API_KEY}&language=fr-FR&append_to_response=credits`
       );
@@ -275,7 +328,9 @@ export default function CinemanApp() {
       const { error } = await supabase.from('movies').insert([newMovie]);
       if (error) {
         showToast(
-          error.code === '23505' ? 'Ce film est déjà dans ta liste' : `Erreur : ${error.message}`
+          error.code === '23505'
+            ? 'Ce film est déjà dans ta liste'
+            : `Erreur : ${error.message}`
         );
       } else {
         showToast(`« ${newMovie.title} » ajouté`);
@@ -355,13 +410,15 @@ export default function CinemanApp() {
       }
       const keyA = `${a.screening_date}T${a.start_time}`;
       const keyB = `${b.screening_date}T${b.start_time}`;
-      return sortBy === 'date_asc' ? keyA.localeCompare(keyB) : keyB.localeCompare(keyA);
+      return sortBy === 'date_asc'
+        ? keyA.localeCompare(keyB)
+        : keyB.localeCompare(keyA);
     });
 
   const toWatchCount = screenings.filter((s) => s.status === 'to_watch').length;
 
   return (
-    <div className="min-h-screen bg-white text-slate-900 pb-[calc(env(safe-area-inset-bottom)+84px)]">
+    <div className="min-h-screen bg-white text-slate-900 pb-[calc(env(safe-area-inset-bottom)+108px)]">
       {/* Toast Notification */}
       {toast && (
         <div className="fixed top-[calc(env(safe-area-inset-top)+12px)] left-1/2 -translate-x-1/2 z-[100] w-[90%] max-w-[360px]">
@@ -431,7 +488,7 @@ export default function CinemanApp() {
       </header>
 
       <main className="mx-auto max-w-[430px]">
-        {/* ================= TAB 1 : PLANNING (Style Paris Ciné Info) ================= */}
+        {/* ================= TAB 1 : PLANNING ================= */}
         {tab === 'planning' && (
           <div>
             {/* Barre de filtres et tri sur fond blanc */}
@@ -544,7 +601,7 @@ export default function CinemanApp() {
                           </p>
                         </div>
 
-                        {/* Colonne droite : badge horaire façon note + bouton options */}
+                        {/* Colonne droite : badge horaire + bouton options */}
                         <div className="flex flex-col items-end justify-between self-stretch shrink-0">
                           <div
                             className={`rounded-md border px-2 py-1 text-[13px] font-bold tabular-nums ${
@@ -613,16 +670,22 @@ export default function CinemanApp() {
             <div>
               <h2 className="text-xl font-bold text-slate-900">Nouvelle séance</h2>
               <p className="text-xs text-slate-500">
-                Choisis un film, une salle et un horaire.
+                Choisis un film sans séance, une salle et un horaire.
               </p>
             </div>
 
-            {movies.length === 0 || cinemas.length === 0 ? (
+            {availableMovies.length === 0 || cinemas.length === 0 ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 space-y-2">
-                <p className="font-semibold">Il te manque des données de base :</p>
+                <p className="font-semibold">Impossible de programmer une séance :</p>
                 {movies.length === 0 && (
                   <p>
                     • Ajoute au moins un film dans l’onglet <strong>Films</strong>.
+                  </p>
+                )}
+                {movies.length > 0 && availableMovies.length === 0 && (
+                  <p>
+                    • Tous tes films enregistrés ont déjà une séance. Ajoute un nouveau
+                    film dans l’onglet <strong>Films</strong>.
                   </p>
                 )}
                 {cinemas.length === 0 && (
@@ -638,14 +701,15 @@ export default function CinemanApp() {
               >
                 <div>
                   <label className="text-xs font-semibold text-slate-600 block mb-1">
-                    Film
+                    Film ({availableMovies.length} disponible
+                    {availableMovies.length > 1 ? 's' : ''})
                   </label>
                   <select
                     value={selectedMovieId}
                     onChange={(e) => setSelectedMovieId(e.target.value)}
                     className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-base sm:text-sm text-slate-900 focus:outline-none focus:border-[#0B5D9E]"
                   >
-                    {movies.map((m) => (
+                    {availableMovies.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.title} {m.director ? `(${m.director})` : ''}
                       </option>
@@ -695,17 +759,46 @@ export default function CinemanApp() {
                   </div>
                 </div>
 
+                {/* Alerte de conflit en temps réel */}
+                {conflictingScreening && (
+                  <div className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                    <AlertTriangle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Conflit d’horaire détecté</p>
+                      <p className="mt-0.5">
+                        Chevauchement avec{' '}
+                        <strong>{conflictingScreening.movies?.title}</strong> (
+                        {formatTimeFr(conflictingScreening.start_time)}
+                        {computeEndTime(
+                          conflictingScreening.start_time,
+                          conflictingScreening.movies?.runtime
+                        )
+                          ? ` - ~${computeEndTime(
+                              conflictingScreening.start_time,
+                              conflictingScreening.movies?.runtime
+                            )}`
+                          : ''}
+                        ) à {conflictingScreening.cinemas?.name}.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   disabled={savingScreening}
-                  className="w-full flex items-center justify-center gap-2 rounded-lg bg-[#14181E] py-3 text-sm font-semibold text-white active:scale-[0.99] transition-all disabled:opacity-60"
+                  className={`w-full flex items-center justify-center gap-2 rounded-lg py-3 text-sm font-semibold text-white active:scale-[0.99] transition-all disabled:opacity-60 ${
+                    conflictingScreening ? 'bg-red-600' : 'bg-[#14181E]'
+                  }`}
                 >
                   {savingScreening ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
                   ) : (
                     <Check className="h-4 w-4" />
                   )}
-                  Enregistrer la séance
+                  {conflictingScreening
+                    ? 'Enregistrer malgré le conflit'
+                    : 'Enregistrer la séance'}
                 </button>
               </form>
             )}
@@ -736,7 +829,11 @@ export default function CinemanApp() {
                 disabled={searchingTmdb}
                 className="absolute right-1.5 top-1.5 rounded-lg bg-[#0B5D9E] px-3 py-1.5 text-xs font-semibold text-white"
               >
-                {searchingTmdb ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'OK'}
+                {searchingTmdb ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  'OK'
+                )}
               </button>
             </form>
 
@@ -775,7 +872,9 @@ export default function CinemanApp() {
                             {item.title}
                           </h4>
                           <p className="text-xs text-slate-500">
-                            {item.release_date ? item.release_date.slice(0, 4) : 'Date inconnue'}
+                            {item.release_date
+                              ? item.release_date.slice(0, 4)
+                              : 'Date inconnue'}
                           </p>
                         </div>
                         {alreadyAdded ? (
@@ -822,7 +921,9 @@ export default function CinemanApp() {
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <h4 className="text-sm font-bold text-slate-900 truncate">{m.title}</h4>
+                      <h4 className="text-sm font-bold text-slate-900 truncate">
+                        {m.title}
+                      </h4>
                       <p className="text-xs font-medium text-[#0B5D9E] truncate">
                         {m.director}
                       </p>
@@ -950,8 +1051,8 @@ export default function CinemanApp() {
         )}
       </main>
 
-      {/* Barre de navigation fixe en bas (style Paris Ciné Info clair) */}
-      <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-slate-200 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      {/* Barre de navigation fixe en bas (remontée pour les bords arrondis de l'iPhone) */}
+      <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 pt-2.5 pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+1rem))]">
         <div className="mx-auto max-w-[430px] grid grid-cols-4 gap-2">
           <NavPill
             active={tab === 'planning'}
@@ -1051,7 +1152,11 @@ function NavPill({
         {icon}
         <span className="text-[12px] font-bold leading-none">{label}</span>
       </div>
-      <span className={`text-[10px] mt-1 leading-none truncate w-full ${active ? 'text-[#0B5D9E]/80' : 'text-slate-400'}`}>
+      <span
+        className={`text-[10px] mt-1 leading-none truncate w-full ${
+          active ? 'text-[#0B5D9E]/80' : 'text-slate-400'
+        }`}
+      >
         {sub}
       </span>
     </button>
